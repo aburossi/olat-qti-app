@@ -55,6 +55,7 @@ liefert `public.olat_nutzung(tage)` (security definer mit Rollencheck). Migratio
 `olat_umwandlungen_zaehler` vom 22.09.2026, seit Migration `olat_nutzung_quelle_aufschluesselung`
 vom 25.09.2026 zusätzlich mit `pdf`/`yaml`-Spalten (Anzahl je Quelle pro Lehrperson), in der
 Admin-Übersicht in `streamlit_app.py` angezeigt. Zählerfehler dürfen die App nie stoppen.
+Seit 24.11.2026 zusätzlich Spalte `abrechnung` (welcher OpenAI-Schlüssel bezahlt hat) und Funktion `olat_nutzung_schulen(tage)` (Domain, Person, Schlüssel); Admin-Übersicht gruppiert nach Schule (`SCHULE_NACH_DOMAIN`), Person und Schlüssel. SQL: `migration_olat_nutzung_schulen.sql` — von Hand im Supabase-SQL-Editor einspielen; ohne sie fällt die App auf die alte Übersicht zurück und schreibt den Zähler weiter (ohne `abrechnung`).
 
 **Testaufbau** (27.09.2026): Box «Testaufbau und Einstellungen» — mehrere Sektionen (Std. an), mehrere Teile
 (Std. aus, Lehrperson wählt die Sektion, mit der ein Teil beginnt), Konfiguration neutral/formativ/summativ,

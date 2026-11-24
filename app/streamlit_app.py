@@ -50,31 +50,83 @@ kopf.caption(f"Angemeldet: {nutzer['name']} ({nutzer['rolle']}){zusatz}")
 if knopf.button("Abmelden"):
     auth.abmelden()
 
+SCHULE_NACH_DOMAIN = {"bbw.ch": "bbw", "bbw.zh.ch": "bbw", "bms-w.ch": "BMS"}
+
+
+def _franken(x: float) -> str:
+    return f"${x:.2f}"
+
+
+def _tokens(z: dict) -> str:
+    return f"{z['eingabe'] + z['ausgabe']:,}".replace(",", "'")
+
+
+def nutzung_nach_schulen(zeilen: list[dict]) -> None:
+    """Gesamtübersicht für kt1/reviewer: je Schule, je Lehrperson, je Abrechnungsschlüssel."""
+    for z in zeilen:
+        z["schule"] = SCHULE_NACH_DOMAIN.get(z["domain"], z["domain"] or "?")
+        z["schluessel"] = z["abrechnung"] or "vor 24.11. nicht erfasst"
+    je_schule: dict[str, dict] = {}
+    for z in zeilen:
+        s = je_schule.setdefault(z["schule"], {"n": 0, "pdf": 0, "yaml": 0, "kosten": 0.0, "personen": set()})
+        s["n"] += z["umwandlungen"]
+        s["pdf"] += z["pdf"]
+        s["yaml"] += z["yaml"]
+        s["kosten"] += float(z["kosten_usd"])
+        s["personen"].add(z["nutzer"])
+    st.markdown("**Nach Schule** (Domain der Anmeldung)")
+    st.dataframe([{"Schule": k, "Lehrpersonen": len(v["personen"]), "Umwandlungen": v["n"],
+                   "PDF": v["pdf"], "YAML": v["yaml"], "Kosten": _franken(v["kosten"])}
+                  for k, v in sorted(je_schule.items(), key=lambda kv: -kv[1]["kosten"])],
+                 width="stretch", hide_index=True)
+    je_schluessel: dict[str, float] = {}
+    for z in zeilen:
+        je_schluessel[z["schluessel"]] = je_schluessel.get(z["schluessel"], 0.0) + float(z["kosten_usd"])
+    st.markdown("**Nach OpenAI-Schlüssel** (wer die Rechnung bekommt)")
+    st.dataframe([{"Schlüssel": k, "Kosten": _franken(v)} for k, v in sorted(je_schluessel.items())],
+                 width="stretch", hide_index=True)
+    st.markdown("**Nach Lehrperson**")
+    st.dataframe([{"Schule": z["schule"], "Lehrperson": z["nutzer"], "Schlüssel": z["schluessel"],
+                   "Umwandlungen": z["umwandlungen"], "PDF": z["pdf"], "YAML": z["yaml"],
+                   "Kosten": _franken(float(z["kosten_usd"])), "Tokens": _tokens(z),
+                   "zuletzt": (z["letzte"] or "")[:16].replace("T", " ")}
+                  for z in sorted(zeilen, key=lambda z: (z["schule"], -float(z["kosten_usd"])))],
+                 width="stretch", hide_index=True)
+    st.caption("Gezählt werden nur Zahlen: wer, wann, Modell, Tokens, Kosten, Anzahl Fragen, Seiten und "
+               "Bilder, sowie ob per PDF (OpenAI) oder YAML (eigene KI) umgewandelt wurde. Keine Fragetexte, "
+               "keine PDFs. Die Schule folgt der Mail-Domain, der Schlüssel dem tatsächlich benutzten "
+               "OpenAI-Zugang (bei Rückfall bbw, auch für BMS-Lehrpersonen).")
+
+
+def nutzung_gesamt(zeilen: list[dict] | None) -> None:
+    """Übersicht ohne Schulen (Rückfall, solange `olat_nutzung_schulen` in Supabase fehlt)."""
+    if zeilen is None:
+        st.caption("Nutzungszahlen nicht abrufbar (Supabase nicht erreichbar oder Rolle nicht berechtigt).")
+    elif not zeilen:
+        st.caption("In diesem Zeitraum wurde noch nichts umgewandelt.")
+    else:
+        g1, g2, g3, g4 = st.columns(4)
+        g1.metric("Umwandlungen total", sum(z["umwandlungen"] for z in zeilen))
+        g2.metric("davon PDF / YAML", f"{sum(z['pdf'] for z in zeilen)} / {sum(z['yaml'] for z in zeilen)}")
+        g3.metric("Kosten total", _franken(sum(float(z["kosten_usd"]) for z in zeilen)))
+        g4.metric("Lehrpersonen", len(zeilen))
+        st.dataframe([{"Lehrperson": z["nutzer"], "Umwandlungen": z["umwandlungen"],
+                       "PDF": z["pdf"], "YAML": z["yaml"], "Kosten": _franken(float(z["kosten_usd"])),
+                       "Tokens": _tokens(z), "zuletzt": (z["letzte"] or "")[:16].replace("T", " ")}
+                      for z in zeilen], width="stretch", hide_index=True)
+
+
 if nutzer["rolle"] in zaehler.ADMIN_ROLLEN:
     with st.expander("Nutzung aller Lehrpersonen (nur kt1/reviewer)"):
         tage = st.selectbox("Zeitraum", [30, 90, 365, 3650],
                             format_func=lambda t: {30: "letzte 30 Tage", 90: "letzte 90 Tage",
                                                    365: "letztes Jahr", 3650: "alles"}[t], index=2)
-        zeilen = zaehler.alle(nutzer, tage)
-        if zeilen is None:
-            st.caption("Nutzungszahlen nicht abrufbar (Supabase nicht erreichbar oder Rolle nicht berechtigt).")
-        elif not zeilen:
-            st.caption("In diesem Zeitraum wurde noch nichts umgewandelt.")
-        else:
-            g1, g2, g3, g4 = st.columns(4)
-            g1.metric("Umwandlungen total", sum(z["umwandlungen"] for z in zeilen))
-            g2.metric("davon PDF / YAML", f"{sum(z['pdf'] for z in zeilen)} / {sum(z['yaml'] for z in zeilen)}")
-            g3.metric("Kosten total", f"${sum(float(z['kosten_usd']) for z in zeilen):.2f}")
-            g4.metric("Lehrpersonen", len(zeilen))
-            st.dataframe([{"Lehrperson": z["nutzer"], "Umwandlungen": z["umwandlungen"],
-                           "PDF": z["pdf"], "YAML": z["yaml"],
-                           "Kosten": f"${float(z['kosten_usd']):.2f}",
-                           "Tokens": f"{z['eingabe'] + z['ausgabe']:,}".replace(",", "'"),
-                           "zuletzt": (z["letzte"] or "")[:16].replace("T", " ")} for z in zeilen],
-                         width="stretch", hide_index=True)
-            st.caption("Gezählt werden nur Zahlen: wer, wann, Modell, Tokens, Kosten, Anzahl Fragen, "
-                       "Seiten und Bilder, sowie ob per PDF (OpenAI) oder YAML (eigene KI) umgewandelt "
-                       "wurde. Keine Fragetexte, keine PDFs.")
+        schulen = zaehler.alle_schulen(nutzer, tage)
+        if schulen:
+            nutzung_nach_schulen(schulen)
+        else:  # Funktion in Supabase noch nicht eingespielt: Übersicht ohne Schulen
+            nutzung_gesamt(zaehler.alle(nutzer, tage))
+
 
 MODELL = "gpt-5.6-luna"          # im Vergleich vom 22.09.2026 zuverlässig und am günstigsten
 PROMPT = (Path(__file__).parent / "prompt_extern.md").read_text(encoding="utf-8")
@@ -347,7 +399,8 @@ def aus_pdf() -> None:
     st.session_state["formeln"] = formeln
     st.session_state["nicht_uebernommen"] = umwandeln.nicht_uebernommen(text, satz)
     zaehler.protokolliere(nutzer, "pdf", {**verbrauch, "modell": modell}, umwandeln.kosten(verbrauch, modell),
-                          fragen=len(umwandeln.alle_fragen(satz)), seiten=anzahl, bilder=len(funde))
+                          fragen=len(umwandeln.alle_fragen(satz)), seiten=anzahl, bilder=len(funde),
+                          abrechnung=abrechnung)
 
 
 def aus_yaml() -> None:

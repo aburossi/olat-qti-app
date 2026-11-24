@@ -24,16 +24,22 @@ def _rest(nutzer: dict) -> tuple[str, dict] | tuple[None, None]:
 
 
 def protokolliere(nutzer: dict, quelle: str, verbrauch: dict | None = None, kosten: float | None = None,
-                  fragen: int = 0, seiten: int = 0, bilder: int = 0) -> None:
-    """Eine Zeile pro Umwandlung. `quelle`: 'pdf' (mit OpenAI) oder 'yaml' (eingefügt)."""
+                  fragen: int = 0, seiten: int = 0, bilder: int = 0, abrechnung: str | None = None) -> None:
+    """Eine Zeile pro Umwandlung. `quelle`: 'pdf' (mit OpenAI) oder 'yaml' (eingefügt).
+    `abrechnung`: welcher OpenAI-Schlüssel bezahlt hat (z. B. 'bbw', 'BMS')."""
     url, kopf = _rest(nutzer)
     if url is None:
         return
     zeile = {"user_id": nutzer["id"], "quelle": quelle, "modell": (verbrauch or {}).get("modell"),
              "eingabe_tokens": (verbrauch or {}).get("eingabe", 0), "ausgabe_tokens": (verbrauch or {}).get("ausgabe", 0),
              "kosten_usd": round(kosten or 0, 5), "fragen": fragen, "seiten": seiten, "bilder": bilder}
+    if abrechnung:
+        zeile["abrechnung"] = abrechnung
     try:
         r = httpx.post(f"{url}/olat_umwandlungen", headers={**kopf, "Prefer": "return=minimal"}, json=zeile, timeout=10)
+        if r.status_code == 400 and abrechnung:  # Spalte `abrechnung` fehlt noch (Migration nicht eingespielt)
+            zeile.pop("abrechnung")
+            r = httpx.post(f"{url}/olat_umwandlungen", headers={**kopf, "Prefer": "return=minimal"}, json=zeile, timeout=10)
         if r.status_code >= 300:
             st.session_state["zaehler_fehler"] = f"Zähler nicht geschrieben ({r.status_code})"
         else:
@@ -74,6 +80,19 @@ def alle(nutzer: dict, tage: int = 365) -> list[dict] | None:
         return None
     try:
         r = httpx.post(f"{url}/rpc/olat_nutzung", headers=kopf, json={"tage": tage}, timeout=15)
+        return r.json() if r.status_code == 200 else None
+    except httpx.HTTPError:
+        return None
+
+
+def alle_schulen(nutzer: dict, tage: int = 365) -> list[dict] | None:
+    """Eine Zeile pro Person, Domain und Abrechnungsschlüssel (nur kt1/reviewer).
+    None, wenn die Funktion fehlt (Migration `olat_nutzung_schulen_abrechnung` nicht eingespielt) oder die Rolle nicht reicht."""
+    url, kopf = _rest(nutzer)
+    if url is None:
+        return None
+    try:
+        r = httpx.post(f"{url}/rpc/olat_nutzung_schulen", headers=kopf, json={"tage": tage}, timeout=15)
         return r.json() if r.status_code == 200 else None
     except httpx.HTTPError:
         return None
