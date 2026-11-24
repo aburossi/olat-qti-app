@@ -19,6 +19,13 @@ APP = Path(__file__).resolve().parent.parent / "app"
 sys.path[:0] = [str(APP), str(APP.parent)]
 import umwandeln  # noqa: E402
 FENCE = "`" * 3
+PROBE_SCHLUESSEL = """
+import streamlit as st
+src = open(r"{app}/streamlit_app.py", encoding="utf-8").read()
+exec(src[src.index("def openai_zugaenge"):src.index("def schluessel_problem")])
+for m in ["lp@bms-w.ch", "LP@BMS-W.CH", "x@olat.ch", "lp@bbw.zh.ch", "lp@bbw.ch"]:
+    st.write(m + "=" + ",".join(f"{{k}}/{{n}}" for k, n in openai_zugaenge(m)))
+"""
 
 
 def neu() -> AppTest:
@@ -46,13 +53,28 @@ def main() -> int:
         fehler.append("Tipps zum PDF fehlen")
     # Gastkonten ausserhalb der bbw: nur mit Freigabe in den Secrets, Lernendenkonten nie
     for email, rolle, soll in [("test@olat.ch", "gast", True), ("gast@bbw.ch", "gast", False),
-                               ("x@lernende.bbw.ch", "lp", False), ("lp@bbw.ch", "lp", True)]:
+                               ("x@lernende.bbw.ch", "lp", False), ("lp@bbw.ch", "lp", True),
+                               ("lp@bbw.zh.ch", "lp", True), ("lp@bms-w.ch", "lp", True),
+                               ("x@lernende.bbw.ch", "kt1", False), ("fremd@gmail.com", "lp", False),
+                               ("admin@bbw-hko.ch", "kt1", True)]:
         a = AppTest.from_file(str(APP / "streamlit_app.py"), default_timeout=30)
         a.secrets["zugang"] = {"gastkonten": ["test@olat.ch"]}
         a.session_state["nutzer"] = {"id": "1", "email": email, "name": "x", "rolle": rolle, "token": ""}
         a.run()
         if any("keinen Zugang" in e.value for e in a.error) == soll:
             fehler.append(f"Zugang {email} ({rolle}): {'gesperrt' if soll else 'zugelassen'}")
+    # Schlüssel je Schule: ganze Domain oder einzelne Adresse, sonst bbw (23./24.11.2026)
+    # Die Auswahl ist reine Logik über st.secrets; im AppTest-Skript prüfen statt das Modul zu importieren
+    probe = AppTest.from_string(PROBE_SCHLUESSEL.format(app=str(APP)), default_timeout=30)
+    probe.secrets["openai"] = {"api_key": "sk-bbw"}
+    probe.secrets["schluessel"] = {"bms": {"name": "BMS", "api_key": "sk-bms", "domains": ["@bms-w.ch"],
+                                           "konten": ["x@olat.ch"], "rueckfall": True}}
+    probe.run()
+    got = {m.value.split("=")[0]: m.value.split("=")[1] for m in probe.markdown}
+    soll = {"lp@bms-w.ch": "sk-bms/BMS,sk-bbw/bbw", "LP@BMS-W.CH": "sk-bms/BMS,sk-bbw/bbw",
+            "x@olat.ch": "sk-bms/BMS,sk-bbw/bbw", "lp@bbw.zh.ch": "sk-bbw/bbw", "lp@bbw.ch": "sk-bbw/bbw"}
+    if probe.exception or got != soll:
+        fehler.append(f"Schlüsselwahl: {got} / {[e.value for e in probe.exception]}")
     if not (APP.parent / "beispiele" / "Vorlage_Fragetypen_mit_Loesungen.pdf").is_file():
         fehler.append("Vorlage-PDF fehlt in beispiele/")
     seite = " ".join(m.value for m in at.markdown) + " ".join(c.value for c in at.caption)

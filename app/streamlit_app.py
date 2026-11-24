@@ -224,11 +224,14 @@ def openai_zugaenge(email: str) -> list[tuple[str | None, str]]:
         name = "BMS"
         api_key = "sk-…"
         konten = ["testuser@bms-w.ch"]
-        rueckfall = true"""
+        domains = ["@bms-w.ch"]
+        rueckfall = true
+    «konten» (einzelne Adressen) und «domains» (ganze Domain, Ende der Adresse) gelten beide."""
     email = (email or "").strip().lower()
     bbw = (st.secrets.get("openai", {}).get("api_key") or None, "bbw")
     for kuerzel, eintrag in (st.secrets.get("schluessel", {}) or {}).items():
-        if email in {str(k).strip().lower() for k in eintrag.get("konten", [])}:
+        domains = tuple(str(d).strip().lower() for d in eintrag.get("domains", []) if str(d).strip())
+        if email in {str(k).strip().lower() for k in eintrag.get("konten", [])} or (domains and email.endswith(domains)):
             eigen = (eintrag.get("api_key") or None, str(eintrag.get("name", kuerzel)))
             return [eigen, bbw] if eintrag.get("rueckfall") else [eigen]
     return [bbw]

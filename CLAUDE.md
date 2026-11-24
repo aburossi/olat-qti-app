@@ -86,7 +86,8 @@ schneidet lange Titel/Lösungen ab. `Titel`, `Lösung` und `Unsicher` sind als b
 Login = Microsoft über das Supabase-Projekt von bbw-hko (`app/auth.py`), gleiche Konten und Rollen; Zugang für `lp`, `kt1`, `reviewer`, nicht `gast`.
 Ausnahme: Konten ausserhalb der bbw in `[zugang] gastkonten` (Secrets) — in bbw-hko mit Rolle `gast`,
 damit sie dort keine Lehrpersonen-Rechte haben (neue Konten bekommen sonst automatisch `lp`, `handle_new_user`).
-Eigener OpenAI-Schlüssel je Schule: `[schluessel.<kürzel>]` mit `konten` (Secrets), `openai_zugang()` in
+**Domain-Positivliste** (24.11.2026, `auth.zugang_erlaubt()`): Zugang nur für `@bbw.ch`, `@bbw.zh.ch`, `@bms-w.ch` (+ Secrets `[zugang] domains`); `kt1` und `gastkonten` immer, `@lernende.bbw.ch` nie — jedes Tenant-Konto bekommt in bbw-hko sonst automatisch `lp`. Gleicher Tenant für bbw und BMS bestätigt (24.11.2026, Tenant-ID im `iss` identisch).
+Eigener OpenAI-Schlüssel je Schule: `[schluessel.<kürzel>]` mit `konten` und/oder `domains` (Secrets), `openai_zugang()` in
 `streamlit_app.py`; mit `rueckfall = true` bei leerem Guthaben oder ungültigem Schlüssel weiter über bbw
 (nicht bei Rate-Limit oder Netzfehler). Seit 23.09.2026: BMS (noch ohne Guthaben, Rückfall an), Konto `testuser@bms-w.ch` (Rolle `gast`).
 Lokal: Preview `olat-qti-app` (Port 8501, fest — Rücksprung-URL). Tests:

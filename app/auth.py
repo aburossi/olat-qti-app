@@ -21,6 +21,10 @@ ERLAUBTE_ROLLEN = {"lp", "kt1", "reviewer"}
 # Zusätzlich zu bbw-hko: Lernendenkonten nie, auch wenn bbw-hko ihnen «lp» gibt
 # (gefunden 22.09.2026) — hier hängt der OpenAI-Schlüssel der Schule dran.
 GESPERRTE_DOMAINS = ("@lernende.bbw.ch",)
+# Positivliste (24.11.2026): Jedes Konto im Tenant bekommt in bbw-hko automatisch «lp» (handle_new_user),
+# auch Lernende. Zugang daher nur für Lehrpersonen-Domains; Admins (kt1) und Gastkonten gehen immer.
+# Weitere Domains ohne Code-Änderung: Secrets [zugang] domains = ["@schule.ch"].
+ERLAUBTE_DOMAINS = ("@bbw.ch", "@bbw.zh.ch", "@bms-w.ch")
 GUELTIGKEIT_S = 600
 
 
@@ -33,6 +37,26 @@ def gastkonten() -> set[str]:
         return {str(e).strip().lower() for e in st.secrets.get("zugang", {}).get("gastkonten", [])}
     except Exception:  # keine Secrets-Datei (Tests)
         return set()
+
+
+def erlaubte_domains() -> tuple[str, ...]:
+    try:
+        extra = st.secrets.get("zugang", {}).get("domains", [])
+    except Exception:  # keine Secrets-Datei (Tests)
+        extra = []
+    return ERLAUBTE_DOMAINS + tuple(str(d).strip().lower() for d in extra)
+
+
+def zugang_erlaubt(email: str, rolle: str) -> bool:
+    """Domain, Rolle und Sperren zusammen. Lernendendomains sind nie erlaubt, auch nicht über `domains`."""
+    mail = (email or "").strip().lower()
+    if mail.endswith(GESPERRTE_DOMAINS):
+        return False
+    if mail in gastkonten():
+        return True
+    if rolle not in ERLAUBTE_ROLLEN:
+        return False
+    return rolle == "kt1" or mail.endswith(erlaubte_domains())
 
 
 def app_url() -> str:
@@ -150,10 +174,8 @@ def anmeldung() -> dict | None:
 
     nutzer = st.session_state.get("nutzer")
     if nutzer:
-        gesperrt = nutzer["email"].lower().endswith(GESPERRTE_DOMAINS)
-        freigegeben = nutzer["rolle"] in ERLAUBTE_ROLLEN or nutzer["email"].lower() in gastkonten()
-        if not freigegeben or gesperrt:
-            st.error("Dieses Konto hat keinen Zugang. Die App ist für Lehrpersonen der bbw — "
+        if not zugang_erlaubt(nutzer["email"], nutzer["rolle"]):
+            st.error("Dieses Konto hat keinen Zugang. Die App ist für Lehrpersonen der bbw und der BMS — "
                      "bitte mit dem persönlichen Lehrpersonen-Konto anmelden.")
             if st.button("Abmelden"):
                 abmelden()
