@@ -33,7 +33,8 @@ def neu() -> AppTest:
     at.secrets["app"] = {"url": "http://localhost:8501"}
     at.secrets["supabase"] = {"url": "https://example.supabase.co", "anon_key": "test"}
     at.secrets["openai"] = {"api_key": "test", "model": "gpt-5.6-luna"}
-    at.session_state["nutzer"] = {"id": "1", "email": "lp@bbw.ch", "name": "Test LP", "rolle": "lp"}
+    at.session_state["nutzer"] = {"id": "1", "email": "lp@bbw.ch", "name": "Test LP", "rolle": "lp",
+                                     "anmeldeart": "azure", "tenant": "b0f790dc-221f-409e-b4ec-a26a253fdbde"}
     return at
 
 
@@ -51,18 +52,33 @@ def main() -> int:
     if not any("So formatieren Sie Ihr PDF" in e.label for e in at.expander) \
             or not any("Fragetyp in die Überschrift" in m.value for m in at.markdown):
         fehler.append("Tipps zum PDF fehlen")
-    # Gastkonten ausserhalb der bbw: nur mit Freigabe in den Secrets, Lernendenkonten nie
-    for email, rolle, soll in [("test@olat.ch", "gast", True), ("gast@bbw.ch", "gast", False),
-                               ("x@lernende.bbw.ch", "lp", False), ("lp@bbw.ch", "lp", True),
-                               ("lp@bbw.zh.ch", "lp", True), ("lp@bms-w.ch", "lp", True),
-                               ("x@lernende.bbw.ch", "kt1", False), ("fremd@gmail.com", "lp", False),
-                               ("admin@bbw-hko.ch", "kt1", True)]:
+    # Zugang (24.11.2026): Microsoft + Tenant der bbw + Lehrpersonen-Domain; E-Mail/Passwort nie ausser kt1 und
+    # Gastkonten mit Rolle «gast»; Lernende nie. (email, rolle, anmeldeart, tenant, soll)
+    T = "b0f790dc-221f-409e-b4ec-a26a253fdbde"
+    FREMD = "11111111-2222-3333-4444-555555555555"
+    for email, rolle, art, tenant, soll in [
+            ("test@olat.ch", "gast", "email", "", True), ("test@olat.ch", "lp", "email", "", False),
+            ("gast@bbw.ch", "gast", "email", "", False), ("x@lernende.bbw.ch", "lp", "azure", T, False),
+            ("lp@bbw.ch", "lp", "azure", T, True), ("lp@bbw.zh.ch", "lp", "azure", T, True),
+            ("lp@bms-w.ch", "lp", "azure", T, True), ("LP@BMS-W.CH", "lp", "azure", T, True),
+            ("x@lernende.bbw.ch", "kt1", "azure", T, False), ("fremd@gmail.com", "lp", "azure", T, False),
+            ("lehrer@bzu.ch", "lp", "azure", T, False),            # anderer Kanton-Zürich-Schule, gleicher Login
+            ("lehrer@bzu.ch", "lp", "email", "", False),
+            ("x@bms-w.ch", "lp", "email", "", False),              # selbst registriert, nie bestätigt
+            ("x@bbw.ch", "lp", "email", "", False),
+            ("x@bms-w.ch", "lp", "azure", FREMD, False),           # fremder Microsoft-Tenant, Adresse behauptet
+            ("x@bms-w.ch", "lp", "azure", "", False),
+            ("x@bms-w.ch", "lp", "", "", False),                   # Angaben fehlen: zu
+            ("x@evilbms-w.ch", "lp", "azure", T, False),
+            ("x@bms-w.ch.evil.com", "lp", "azure", T, False),
+            ("admin@bbw-hko.ch", "kt1", "email", "", True)]:
         a = AppTest.from_file(str(APP / "streamlit_app.py"), default_timeout=30)
         a.secrets["zugang"] = {"gastkonten": ["test@olat.ch"]}
-        a.session_state["nutzer"] = {"id": "1", "email": email, "name": "x", "rolle": rolle, "token": ""}
+        a.session_state["nutzer"] = {"id": "1", "email": email, "name": "x", "rolle": rolle, "token": "",
+                                     "anmeldeart": art, "tenant": tenant}
         a.run()
         if any("keinen Zugang" in e.value for e in a.error) == soll:
-            fehler.append(f"Zugang {email} ({rolle}): {'gesperrt' if soll else 'zugelassen'}")
+            fehler.append(f"Zugang {email} ({rolle}, {art}, {tenant[:4]}): {'gesperrt' if soll else 'zugelassen'}")
     # Schlüssel je Schule: ganze Domain oder einzelne Adresse, sonst bbw (23./24.11.2026)
     # Die Auswahl ist reine Logik über st.secrets; im AppTest-Skript prüfen statt das Modul zu importieren
     probe = AppTest.from_string(PROBE_SCHLUESSEL.format(app=str(APP)), default_timeout=30)

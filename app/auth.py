@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets
 import time
 import urllib.parse
@@ -25,6 +26,10 @@ GESPERRTE_DOMAINS = ("@lernende.bbw.ch",)
 # auch Lernende. Zugang daher nur für Lehrpersonen-Domains; Admins (kt1) und Gastkonten gehen immer.
 # Weitere Domains ohne Code-Änderung: Secrets [zugang] domains = ["@schule.ch"].
 ERLAUBTE_DOMAINS = ("@bbw.ch", "@bbw.zh.ch", "@bms-w.ch")
+# Microsoft-Tenant der bbw (steht im `iss` jeder Azure-Identität in bbw-hko; BMS liegt im selben Tenant).
+# Die Domain allein genügt nicht: Die Adresse kommt aus dem Microsoft-Profil bzw. bei E-Mail/Passwort
+# aus einer Selbstregistrierung ohne Bestätigung (bbw-hko: mailer_autoconfirm, 24.11.2026).
+ERLAUBTER_TENANT = "b0f790dc-221f-409e-b4ec-a26a253fdbde"
 GUELTIGKEIT_S = 600
 
 
@@ -47,16 +52,34 @@ def erlaubte_domains() -> tuple[str, ...]:
     return ERLAUBTE_DOMAINS + tuple(str(d).strip().lower() for d in extra)
 
 
-def zugang_erlaubt(email: str, rolle: str) -> bool:
-    """Domain, Rolle und Sperren zusammen. Lernendendomains sind nie erlaubt, auch nicht über `domains`."""
+def erlaubter_tenant() -> str:
+    try:
+        return str(st.secrets.get("zugang", {}).get("tenant") or ERLAUBTER_TENANT).strip().lower()
+    except Exception:  # keine Secrets-Datei (Tests)
+        return ERLAUBTER_TENANT
+
+
+def zugang_erlaubt(email: str, rolle: str, anmeldeart: str = "", tenant: str = "") -> bool:
+    """Wer darf in die App — und damit an die OpenAI-Schlüssel (der Schlüssel hängt an der Adresse).
+
+    - Lernendendomains nie, auch nicht über `domains`.
+    - Gastkonten (Secrets) nur mit Rolle «gast» in bbw-hko: Wer sich nachträglich mit dieser Adresse selbst
+      registriert, bekommt dort automatisch «lp» und kommt nicht hinein.
+    - Alle anderen nur über Microsoft (`anmeldeart` «azure») aus dem Tenant der bbw UND mit Lehrpersonen-
+      Domain. E-Mail/Passwort zählt nicht: Die Adresse ist dort nie bestätigt, jeder könnte «x@bms-w.ch»
+      eintragen. Ausnahme `kt1` (Admin, nur von Hand vergeben).
+    Fehlt `anmeldeart` oder `tenant`, ist der Zugang zu."""
     mail = (email or "").strip().lower()
     if mail.endswith(GESPERRTE_DOMAINS):
         return False
     if mail in gastkonten():
+        return rolle == "gast"
+    if rolle == "kt1":
         return True
     if rolle not in ERLAUBTE_ROLLEN:
         return False
-    return rolle == "kt1" or mail.endswith(erlaubte_domains())
+    return (anmeldeart == "azure" and (tenant or "").lower() == erlaubter_tenant()
+            and mail.endswith(erlaubte_domains()))
 
 
 def app_url() -> str:
@@ -151,7 +174,14 @@ def _nutzer_aus(sitzung: dict) -> dict:
     p = httpx.get(f"{url}/rest/v1/profiles", params={"id": f"eq.{user['id']}", "select": "role,full_name"},
                   headers={"apikey": key, "Authorization": f"Bearer {sitzung['access_token']}"}, timeout=20)
     profil = (p.json() or [{}])[0] if p.status_code == 200 else {}
-    return {"id": user["id"], "email": user.get("email", ""),
+    # Herkunft der Anmeldung aus Supabase, nicht aus Eingaben: Provider und Microsoft-Tenant (iss der Identität)
+    anmeldeart = (user.get("app_metadata") or {}).get("provider", "")
+    tenant = ""
+    for ident in user.get("identities") or []:
+        if ident.get("provider") == "azure":
+            m = re.search(r"login\.microsoftonline\.com/([0-9a-f-]{36})/", str((ident.get("identity_data") or {}).get("iss", "")), re.I)
+            tenant = m[1].lower() if m else ""
+    return {"id": user["id"], "email": user.get("email", ""), "anmeldeart": anmeldeart, "tenant": tenant,
             "name": profil.get("full_name") or user.get("email", ""),
             "rolle": profil.get("role") or "lp",
             # für den Nutzungszähler: die App schreibt mit dem Token der Lehrperson, nie mit service_role
@@ -174,7 +204,7 @@ def anmeldung() -> dict | None:
 
     nutzer = st.session_state.get("nutzer")
     if nutzer:
-        if not zugang_erlaubt(nutzer["email"], nutzer["rolle"]):
+        if not zugang_erlaubt(nutzer["email"], nutzer["rolle"], nutzer.get("anmeldeart", ""), nutzer.get("tenant", "")):
             st.error("Dieses Konto hat keinen Zugang. Die App ist für Lehrpersonen der bbw und der BMS — "
                      "bitte mit dem persönlichen Lehrpersonen-Konto anmelden.")
             if st.button("Abmelden"):
