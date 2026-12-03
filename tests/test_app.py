@@ -124,6 +124,34 @@ def main() -> int:
     if f"{n_fragen} Fragen" not in erfolg or "zip" not in at.session_state or at.session_state["pdf_name"] != "werkstoffe-lernkontrolle":
         fehler.append(f"kein Zip: {erfolg!r} / {[e.value for e in at.error]}")
 
+    # Frage direkt bearbeiten (03.12.2026): Titel und Punkte ändern -> YAML neu, Zip verworfen, Tabelle aktuell
+    at.selectbox(key="edit_wahl").set_value(0)
+    at.run()
+    if at.exception:
+        fehler.append(f"Absturz beim Wählen einer Frage: {at.exception[0].value}")
+    else:
+        titel_neu = "Geänderter Titel XYZ"
+        next(t for t in at.text_input if t.label == "Titel").set_value(titel_neu)
+        punkte = next((n for n in at.number_input if n.label.startswith("Punkte (Summe")), None)
+        if punkte is not None:
+            punkte.set_value(7.5)
+        next(b for b in at.button if b.label == "Änderung übernehmen").click()
+        at.run()
+        if at.exception:
+            fehler.append(f"Absturz beim Übernehmen einer Änderung: {at.exception[0].value}")
+        neu_satz = yaml.safe_load(at.session_state["yaml"])
+        erste = neu_satz["sektionen"][0]["fragen"][0]
+        if erste["titel"] != titel_neu or (punkte is not None and erste["punkte"] != 7.5):
+            fehler.append(f"Änderung nicht im YAML: {erste.get('titel')!r} / {erste.get('punkte')!r}")
+        if "zip" in at.session_state:
+            fehler.append("Zip nach einer Änderung nicht verworfen")
+        if not any("gespeichert" in x.value for x in at.success):
+            fehler.append("keine Bestätigung nach dem Speichern")
+        if titel_neu not in " ".join(m.value for m in at.markdown):
+            fehler.append("Prüftabelle zeigt den neuen Titel nicht")
+        for sp in ("Fr<", ">Fr "):
+            pass
+
     # kaputtes YAML: verständliche Meldung statt Absturz
     at2 = neu().run()
     next(t for t in at2.text_area if t.label == "Antwort der KI (YAML)").input("titel: x\nfragen:\n  - typ: sc\n   falsch")

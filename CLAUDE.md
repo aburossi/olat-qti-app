@@ -84,6 +84,8 @@ Beim YAML-Weg nur Meldung, keine Änderung. Meldet `formelcheck` einen gültigen
 schneidet lange Titel/Lösungen ab. `Titel`, `Lösung` und `Unsicher` sind als breite Spalten markiert;
 `umwandeln.loesung_kurz()` kürzt entsprechend erst bei 400 statt 160 Zeichen.
 
+**Fragen bearbeiten** (03.12.2026, `app/editor.py` + `frage_bearbeiten()` in `streamlit_app.py`): unter der Prüftabelle wählt die Lehrperson eine Frage (Nr. wie in der Tabelle) und ändert Titel, Punkte, Fragetext, Antworten und Lösung in einer Maske (Tabelleneditor für Antworten/Aussagen/Zuordnung, Textfelder für Reihenfolge, Lückentexte, Musterlösung), kann die Frage entfernen oder den «Unsicher»-Hinweis abhaken. `editor.probleme()` prüft vor dem Speichern (SC genau eine richtige, Kprim 4 Aussagen, Zuordnung nur mit vorhandenen Spalten, Lücken in der richtigen Schreibweise); gespeichert wird als YAML (`umwandeln.als_yaml`), das Zip wird verworfen. Zusatzfelder einer Frage (Bilder, Medien, `quelle`, Rückmeldung bei gleichem Antworttext) bleiben. Typen ausserhalb der Liste in `editor.BEARBEITBAR` (hotspot) bleiben im YAML-Feld. Tests: `tests/test_editor.py` (Logik) und Szenario in `tests/test_app.py`. Tabelle: Spalte «Nr.», schmale Spalten brechen nie um, leere Spalten (Sektion bei einer Sektion, Medien, Unsicher) entfallen.
+
 Login = Microsoft über das Supabase-Projekt von bbw-hko (`app/auth.py`), gleiche Konten und Rollen; Zugang für `lp`, `kt1`, `reviewer`, nicht `gast`.
 Ausnahme: Konten ausserhalb der bbw in `[zugang] gastkonten` (Secrets) — in bbw-hko mit Rolle `gast`,
 damit sie dort keine Lehrpersonen-Rechte haben (neue Konten bekommen sonst automatisch `lp`, `handle_new_user`).

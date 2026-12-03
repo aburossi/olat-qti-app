@@ -24,6 +24,7 @@ import olatqti  # noqa: E402
 olatqti = importlib.reload(olatqti)
 
 import auth  # noqa: E402
+import editor  # noqa: E402
 import zaehler  # noqa: E402
 import umwandeln  # noqa: E402
 import formelcheck  # noqa: E402
@@ -166,24 +167,32 @@ def neuer_satz(text: str, name: str, verbrauch=None, fehlende_seiten=None,
     st.session_state.pop("zip", None)
 
 
-def tabelle_mit_umbruch(zeilen: list[dict], breite_spalten: set[str] = frozenset()) -> str:
+def tabelle_mit_umbruch(zeilen: list[dict], breite_spalten: set[str] = frozenset(),
+                        schmale_spalten: set[str] = frozenset()) -> str:
     """Fragenübersicht als HTML-Tabelle mit Zeilenumbruch in den Zellen — st.dataframe schneidet lange
-    Titel und Lösungen ab, statt sie umzubrechen (25.09.2026)."""
+    Titel und Lösungen ab, statt sie umzubrechen (25.09.2026).
+
+    `breite_spalten` (Titel, Lösung …) bekommen Platz und brechen um; `schmale_spalten` (Nr., Typ, Punkte …) brechen
+    nie um, sonst werden sie zu Buchstabensäulen (03.12.2026: «Fr/ag/en»). Leere Spalten fallen weg."""
     if not zeilen:
         return "<p><em>Keine Fragen.</em></p>"
-    spalten = list(zeilen[0].keys())
-    kopf = "".join(f"<th>{html.escape(s)}</th>" for s in spalten)
-    zeilen_html = "".join(
-        "<tr>" + "".join(
-            f'<td class="breit">{html.escape(str(z.get(s) or ""))}</td>' if s in breite_spalten
-            else f"<td>{html.escape(str(z.get(s) or ''))}</td>"
-            for s in spalten) + "</tr>"
-        for z in zeilen)
+    spalten = [s for s in zeilen[0].keys() if s in ("Nr.", "⚠") or any(z.get(s) for z in zeilen)]
+
+    def zelle(z: dict, s: str) -> str:
+        wert = html.escape(str(z.get(s) or ""))
+        klasse = "breit" if s in breite_spalten else "schmal" if s in schmale_spalten else ""
+        return f'<td class="{klasse}">{wert}</td>'
+
+    kopf = "".join(f'<th class="{"schmal" if s in schmale_spalten else ""}">{html.escape(s)}</th>' for s in spalten)
+    zeilen_html = "".join("<tr>" + "".join(zelle(z, s) for s in spalten) + "</tr>" for z in zeilen)
     return (
-        "<style>.olat-fragen table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }"
+        "<style>.olat-fragen { overflow-x: auto; } .olat-fragen table { width: 100%; border-collapse: collapse; "
+        "font-size: 0.9rem; }"
         ".olat-fragen th, .olat-fragen td { border: 1px solid rgba(128, 128, 128, 0.3); padding: 6px 10px; "
-        "text-align: left; vertical-align: top; white-space: pre-wrap; word-break: break-word; }"
-        ".olat-fragen td.breit { min-width: 240px; } .olat-fragen th { font-weight: 600; }</style>"
+        "text-align: left; vertical-align: top; white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; }"
+        ".olat-fragen td.schmal, .olat-fragen th.schmal { white-space: nowrap; width: 1%; }"
+        ".olat-fragen td.breit { min-width: 260px; } .olat-fragen th { font-weight: 600; }"
+        ".olat-fragen tr:nth-child(even) td { background: rgba(128, 128, 128, 0.06); }</style>"
         f'<div class="olat-fragen"><table><thead><tr>{kopf}</tr></thead><tbody>{zeilen_html}</tbody></table></div>')
 
 
@@ -517,19 +526,26 @@ def _medien(x: dict) -> str:
 
 
 zeilen = []
-for titel_sek, sek_ in (umwandeln.alle_sektionen(satz) if isinstance(satz, dict) else []):
+sektionen_liste = umwandeln.alle_sektionen(satz) if isinstance(satz, dict) else []
+mehrere_sektionen = len(sektionen_liste) > 1
+nr = 0
+for titel_sek, sek_ in sektionen_liste:
+    zeige_sek = titel_sek if mehrere_sektionen else ""  # bei nur einer Sektion bringt die Spalte nichts
     if sek_.get("text") or sek_.get("medien") or sek_.get("bilder"):
         # Einleitung: steht in OLAT über jeder Frage dieser Sektion
-        zeilen.append({"⚠": "⚠" if sek_.get("unsicher") else "", "Sektion": titel_sek,
+        zeilen.append({"Nr.": "", "⚠": "⚠" if sek_.get("unsicher") else "", "Sektion": zeige_sek,
                        "Titel": "Einleitung — über jeder Frage: " + umwandeln.kurz(sek_.get("text"), 300),
                        "Typ": "Einleitung", "Punkte": "", "Medien": _medien(sek_), "Lösung": "", "Quelle": "",
                        "Unsicher": sek_.get("unsicher", "")})
     for f in sek_.get("fragen") or []:
-        zeilen.append({"⚠": "⚠" if f.get("unsicher") else "", "Sektion": titel_sek, "Titel": f.get("titel"),
-                       "Typ": f.get("typ"), "Punkte": f"{umwandeln.punkte_von(f):g}", "Medien": _medien(f),
-                       "Lösung": umwandeln.loesung_kurz(f),
+        nr += 1
+        zeilen.append({"Nr.": str(nr), "⚠": "⚠" if f.get("unsicher") else "", "Sektion": zeige_sek,
+                       "Titel": f.get("titel"), "Typ": f.get("typ"), "Punkte": f"{umwandeln.punkte_von(f):g}",
+                       "Medien": _medien(f), "Lösung": umwandeln.loesung_kurz(f),
                        "Quelle": f.get("quelle", ""), "Unsicher": f.get("unsicher", "")})
-st.markdown(tabelle_mit_umbruch(zeilen, breite_spalten={"Titel", "Lösung", "Unsicher"}), unsafe_allow_html=True)
+st.markdown(tabelle_mit_umbruch(zeilen, breite_spalten={"Titel", "Lösung", "Unsicher", "Sektion"},
+                                schmale_spalten={"Nr.", "⚠", "Typ", "Punkte", "Medien", "Quelle"}),
+            unsafe_allow_html=True)
 
 # Sektionen (Einleitung) und Fragen, die Bilder tragen — für Vorschau und Gegenprobe im Zip
 bildtraeger = [(f"{t} — Einleitung", s) for t, s in (umwandeln.alle_sektionen(satz) if isinstance(satz, dict) else [])
@@ -600,6 +616,119 @@ Sie unten in «Testaufbau und Einstellungen», nicht im YAML. Ausführliche Besc
 README von olat-qti (`https://github.com/aburossi/olat-qti-app`).
 """
 
+
+def _zeilen(ergebnis) -> list[dict]:
+    """data_editor gibt je nach Eingabe und Version eine Liste oder einen DataFrame zurück."""
+    return ergebnis.to_dict("records") if hasattr(ergebnis, "to_dict") else list(ergebnis)
+
+
+def _frage_name(i: int, f: dict) -> str:
+    return f"{i + 1} · {f.get('titel') or '(ohne Titel)'} — {f.get('typ')}, {umwandeln.punkte_von(f):g} P."
+
+
+def frage_bearbeiten() -> None:
+    """Eine Frage direkt ändern (Titel, Text, Antworten, Lösung, Punkte), ohne das YAML anzufassen.
+    Schreibt in `satz`, setzt das YAML neu und verwirft das gebaute Zip."""
+    with st.container(border=True):
+        st.markdown("**Fragen bearbeiten**")
+        if meldung := st.session_state.pop("edit_ok", None):
+            st.success(meldung)
+        st.caption("Stimmt etwas nicht (falsche Lösung, Punkte, Tippfehler)? Frage wählen, ändern, «Änderung übernehmen». "
+                   "Danach das Zip neu bauen.")
+        if not paare:
+            st.info("Keine Fragen zum Bearbeiten.")
+            return
+        if st.session_state.pop("edit_reset", False):
+            st.session_state.pop("edit_wahl", None)  # nach dem Löschen: keine Frage mehr gewählt
+        wahl = st.selectbox("Frage", range(len(paare)), index=None, key="edit_wahl",
+                            format_func=lambda i: _frage_name(i, paare[i][1]),
+                            placeholder="Frage zum Bearbeiten wählen …", label_visibility="collapsed")
+        if wahl is None:
+            return
+        sek_titel, f = paare[wahl]
+        ok, grund = editor.bearbeitbar(f)
+        if not ok:
+            st.info(grund)
+            return
+        d = editor.felder(f)
+        k = f"{wahl}-{abs(hash(st.session_state['yaml'])) % 10**8}"  # neue Widgets nach jeder Änderung
+        if f.get("unsicher"):
+            st.warning(f"Unsicher: {f['unsicher']}")
+        with st.form(f"edit-{k}"):
+            e: dict = {"titel": st.text_input("Titel", d["titel"])}
+            if d["gewichte"]:
+                st.caption("Die Punkte ergeben sich aus den Lücken (Punkte je Lückenart).")
+                e["gewichte"] = {g: st.number_input(g.replace("punkte_", "Punkte je Lücke — ").replace("zahl", "Zahl")
+                                                    .replace("text", "Text").replace("dropdown", "Dropdown"),
+                                                    min_value=0.0, value=float(w), step=0.5)
+                                 for g, w in d["gewichte"].items()}
+            else:
+                e["punkte"] = st.number_input("Punkte (Summe der Frage)", min_value=0.0, value=float(d["punkte"]),
+                                              step=0.5)
+            if d["frage"] is not None:
+                e["frage"] = st.text_area("Fragetext" if d["typ"] not in editor.TEXT_TYPEN else "Einleitung zur Frage",
+                                          d["frage"], height=110)
+            spalten_cfg = {"Text": st.column_config.TextColumn("Antwort", width="large", required=True),
+                           "Richtig": st.column_config.CheckboxColumn("Richtig", width="small", default=False)}
+            if d["typ"] in editor.AUSWAHL | editor.AUSSAGEN:
+                feld = "antworten" if d["typ"] in editor.AUSWAHL else "aussagen"
+                st.caption(("Antworten" if feld == "antworten" else "Aussagen")
+                           + " — Zeile unten anfügen für eine neue Option, Zeile markieren und Entf zum Löschen.")
+                if d["typ"] == "sc":
+                    st.caption("Single Choice: genau eine Antwort ist richtig.")
+                if d["typ"] == "kprim":
+                    st.caption("Kprim: genau 4 Aussagen.")
+                e[feld] = _zeilen(st.data_editor(d[feld], num_rows="dynamic", hide_index=True, column_config=spalten_cfg,
+                                         key=f"{feld}-{k}", width="stretch"))
+            elif d["typ"] in editor.MATRIX:
+                st.caption("Zuordnung — pro Zeile die richtige Spalte. Mehrere richtige Spalten mit « | » trennen.")
+                e["matrix"] = _zeilen(st.data_editor(
+                    d["matrix"], num_rows="dynamic", hide_index=True, key=f"matrix-{k}", width="stretch",
+                    column_config={"Zeile": st.column_config.TextColumn("Zeile", width="large", required=True),
+                                   "Lösung": st.column_config.TextColumn("Richtige Spalte", width="medium")}
+                ))
+                e["spalten"] = st.text_area("Spalten (eine pro Zeile)", d["spalten"], height=90)
+            elif d["typ"] == "order":
+                e["elemente"] = st.text_area("Elemente in der richtigen Reihenfolge (eine pro Zeile)",
+                                             d["elemente"], height=160)
+            elif d["typ"] in editor.TEXT_TYPEN:
+                e["text"] = st.text_area("Text mit Lücken", d["text"], height=160)
+                st.caption(editor.TEXT_HILFE[d["typ"]])
+            elif d["typ"] == "essay":
+                e["musterloesung"] = st.text_area("Musterlösung (für die Korrektur in OLAT)", d["musterloesung"],
+                                                  height=140)
+            loeschen = st.checkbox("Diese Frage aus dem Test entfernen", key=f"del-{k}")
+            if f.get("unsicher"):
+                geprueft = st.checkbox("Ich habe die Frage geprüft — Unsicher-Hinweis entfernen", value=True,
+                                       key=f"ok-{k}")
+            gespeichert = st.form_submit_button("Änderung übernehmen", type="primary")
+        if not gespeichert:
+            return
+        if loeschen:
+            for _, s_ in umwandeln.alle_sektionen(satz):
+                if editor.entfernen(s_.get("fragen") or [], f):
+                    break
+            meldung = f"Frage {wahl + 1} entfernt."
+        else:
+            kopie = {**f}
+            editor.anwenden(kopie, e)
+            if f.get("unsicher") and geprueft:
+                kopie.pop("unsicher", None)
+            if fehler_ := editor.probleme(kopie):
+                for x in fehler_:
+                    st.error(x)
+                return
+            f.clear()
+            f.update(kopie)
+            meldung = f"Frage {wahl + 1} gespeichert. Das Zip unten muss neu gebaut werden."
+        st.session_state["yaml"] = umwandeln.als_yaml(satz)
+        st.session_state["edit_ok"] = meldung
+        st.session_state.pop("zip", None)
+        st.session_state["edit_reset"] = loeschen
+        st.rerun()
+
+
+frage_bearbeiten()
 
 with st.expander("Fragensatz bearbeiten (YAML)"):
     with st.expander("📖 Wie ändere ich das YAML?"):
